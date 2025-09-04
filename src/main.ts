@@ -24,6 +24,7 @@ import {
     scan,
     switchMap,
     take,
+    merge,
 } from "rxjs";
 import { fromFetch } from "rxjs/fetch";
 
@@ -41,7 +42,9 @@ const Birb = {
 
 const Constants = {
     PIPE_WIDTH: 50,
-    TICK_RATE_MS: 500, // Might need to change this!
+    TICK_RATE_MS: 10, // Might need to change this!  //TC:Change to 10 millseconds to make the game fluently.
+    GRAVITY: 0.1, //TC:The acceleration due to gravity causes the birb to fall at an accelerated pace.
+    JUMP_VEL: -2 //TC:Increase the upward speed when jumping
 } as const;
 
 // User input
@@ -50,12 +53,22 @@ type Key = "Space";
 
 // State processing
 
+type BirbState = Readonly<{
+    pos:number,  //TC: The position of the birb.
+    vel:number,  //TC: The velocity of the birb.
+}>;
+
 type State = Readonly<{
     gameEnd: boolean;
+    birb: BirbState; //TC: The state of the birb is added into the game.
 }>;
 
 const initialState: State = {
     gameEnd: false,
+    birb: {
+        pos: Viewport.CANVAS_HEIGHT / 2,  //TC:The bird is at the center of the canvas.
+        vel: 0, //TC: At the beginning, the velocity is 0.
+    }
 };
 
 /**
@@ -64,7 +77,18 @@ const initialState: State = {
  * @param s Current state
  * @returns Updated state
  */
-const tick = (s: State) => s;
+const tick = (s: State):State => {
+    const newVel = s.birb.vel + Constants.GRAVITY; //TC:Because of gravity, the downward speed of the birb will keep increasing.
+    const newPos = s.birb.pos + newVel; //TC:The position of the birb will change due to the velocity.
+    return{
+        ...s, //TC:Copy all attributes.
+        //TC:Update the status of the birb.
+        birb:{
+            pos:newPos,
+            vel:newVel,
+        },
+    };
+};
 
 // Rendering (side effects)
 
@@ -136,16 +160,22 @@ const render = (): ((s: State) => void) => {
      *
      * @param s Current state
      */
+    
+    let birdImg:SVGElement;
+
     return (s: State) => {
         // Add birb to the main grid canvas
-        const birdImg = createSvgElement(svg.namespaceURI, "image", {
+        if(!birdImg){   //TC:Create it only when the birb does not exist to avoid creating multiple birbs.
+            birdImg = createSvgElement(svg.namespaceURI, "image", {
             href: "assets/birb.png",
-            x: `${Viewport.CANVAS_WIDTH * 0.3 - Birb.WIDTH / 2}`,
-            y: `${Viewport.CANVAS_HEIGHT / 2 - Birb.HEIGHT / 2}`,
             width: `${Birb.WIDTH}`,
             height: `${Birb.HEIGHT}`,
         });
         svg.appendChild(birdImg);
+    }
+            //TC:Update the 'x' and 'y' coordinates of the birb.
+        birdImg.setAttribute("x", `${Viewport.CANVAS_WIDTH * 0.3 - Birb.WIDTH / 2}`);
+        birdImg.setAttribute("y", `${s.birb.pos - Birb.HEIGHT / 2}`); 
 
         // Draw a static pipe as a demonstration
         const pipeGapY = 200; // vertical center of the gap
@@ -181,10 +211,25 @@ export const state$ = (csvContents: string): Observable<State> => {
     const fromKey = (keyCode: Key) =>
         key$.pipe(filter(({ code }) => code === keyCode));
 
-    /** Determines the rate of time steps */
-    const tick$ = interval(Constants.TICK_RATE_MS);
+    const jump$ = fromKey("Space").pipe(  //TC: When the 'space' is pressed, the birb will jump.
+        map(() => (s:State) => ({
+            ...s,
+            birb:{
+                ...s.birb,
+                vel:Constants.JUMP_VEL, //Change the velocity of the birb to achieve jump.
+            }
+        }))
+    )
 
-    return tick$.pipe(scan((s: State) => ({ gameEnd: false }), initialState));
+    /** Determines the rate of time steps */
+    const tick$ = interval(Constants.TICK_RATE_MS).pipe(
+        map(() => tick) //TC: Turn the 'interval' to the 'tick' function.
+    );
+
+    const stateUpdate$ = merge(jump$, tick$); //TC: Merge the 'jump' and 'tick'.
+
+    //TC: Use 'scan' to accumulate the status of the birb changed by 'tick$' and 'jump$'.
+    return stateUpdate$.pipe(scan((s: State, updateFn: (s: State) => State) => updateFn(s), initialState));
 };
 
 // The following simply runs your main function on window load.  Make sure to leave it in place.
