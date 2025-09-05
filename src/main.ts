@@ -41,10 +41,11 @@ const Birb = {
 } as const;
 
 const Constants = {
-    PIPE_WIDTH: 50,
+    PIPE_WIDTH: 30,
     TICK_RATE_MS: 10, // Might need to change this!  //TC:Change to 10 millseconds to make the game fluently.
     GRAVITY: 0.1, //TC:The acceleration due to gravity causes the birb to fall at an accelerated pace.
-    JUMP_VEL: -2 //TC:Increase the upward speed when jumping
+    JUMP_VEL: -2, //TC:Increase the upward speed when jumping
+    PIPE_VEL: 2, //TC: The horizontal moving speed of the pipeline.
 } as const;
 
 // User input
@@ -58,17 +59,44 @@ type BirbState = Readonly<{
     vel:number,  //TC: The velocity of the birb.
 }>;
 
+type PipeState = Readonly<{  //TC: Used to represent the state of the pipeline during the game.
+    x: number, //TC: Horizontal position of the pipe.
+    gap_y: number, //TC: The vertical gap position of the pipe.
+    gap_height: number, //TC: The height of the pipe's gap.
+}>; 
+
+type PipeCSV = Readonly<{ //TC: Used to represent the pipe status obtained from map.csv
+    gap_y: number, 
+    gap_height: number, 
+    time: number,
+}>;
+
 type State = Readonly<{
     gameEnd: boolean;
     birb: BirbState; //TC: The state of the birb is added into the game.
+    pipes: PipeState[]; //TC: The state of pipes.
+    time: number; //TC: During the game time, the pipeline will be generated at the corresponding time.
+    pipeIndex: number; //TC: The index of the next pipeline to be generated.
 }>;
+
+const getMap = (csv: string): PipeCSV[] => { //TC: This function will be used to accept the data from map.csv and convert its format into a usable array.
+    const [header, ...rows] = csv.split('\n').map(row => row.split(',')); //TC: Skipped the header.
+    return rows.map(row => ({
+        gap_y: +row[0],
+        gap_height: +row[1],
+        time: +row[2],
+    }));
+};
 
 const initialState: State = {
     gameEnd: false,
     birb: {
         pos: Viewport.CANVAS_HEIGHT / 2,  //TC:The bird is at the center of the canvas.
         vel: 0, //TC: At the beginning, the velocity is 0.
-    }
+    },
+    pipes: [], //TC: At the beginning, the pipe list is empty.
+    time: 0, //TC: At the beginning of the game time is of course 0.
+    pipeIndex: 0, //TC: At the beginning of the game time is of course 0.
 };
 
 /**
@@ -77,16 +105,38 @@ const initialState: State = {
  * @param s Current state
  * @returns Updated state
  */
-const tick = (s: State):State => {
+const tick = (s: State, allPipes: PipeCSV[]):State => {
     const newVel = s.birb.vel + Constants.GRAVITY; //TC:Because of gravity, the downward speed of the birb will keep increasing.
     const newPos = s.birb.pos + newVel; //TC:The position of the birb will change due to the velocity.
+
+    const movePipe = s.pipes
+          .map(p => ({ ...p, x: p.x - Constants.PIPE_VEL})) //TC: Subtract the speed of the pipe's movement from the horizontal coordinate, move to the left.
+          .filter(p => p.x + Constants.PIPE_WIDTH > 0); //TC: Only keep the pipes located on the right side of the left boundary.
+
+    //TC: Pipes can only be generated when the game time and the pipe generation time are the same.
+    const nextPipe = allPipes[s.pipeIndex];
+    let newPipes = movePipe;
+    let nextPipeIndex = s.pipeIndex;
+    //TC: Add a pipeline only when the next pipe exists and the game time is greater than or equal to the generation time of the next pipe.
+    if (nextPipe && s.time >= nextPipe.time) {
+        newPipes = [...movePipe,{
+            x: Viewport.CANVAS_WIDTH,//TC: The initial horizontal position is the right boundary of the screen.
+            gap_y: nextPipe.gap_y * Viewport.CANVAS_HEIGHT, //TC: Convert the vertical position of the pipe gap into pixel values.
+            gap_height: nextPipe.gap_height * Viewport.CANVAS_HEIGHT, //TC: Same as 'gap_y'.
+        }]
+        nextPipeIndex++;
+    }
+
     return{
         ...s, //TC:Copy all attributes.
-        //TC:Update the status of the birb.
+        //TC:Update the status of the birb, pipes, and time.
         birb:{
             pos:newPos,
             vel:newVel,
         },
+        pipes: newPipes,
+        time: s.time + (Constants.TICK_RATE_MS / 1000),  //TC: Update the game time in seconds.(1000ms = 1s)
+        pipeIndex: nextPipeIndex, //TC: Update the next pipe index.
     };
 };
 
@@ -162,6 +212,7 @@ const render = (): ((s: State) => void) => {
      */
     
     let birdImg:SVGElement;
+    let pipes: SVGElement;
 
     return (s: State) => {
         // Add birb to the main grid canvas
@@ -173,40 +224,47 @@ const render = (): ((s: State) => void) => {
         });
         svg.appendChild(birdImg);
     }
-            //TC:Update the 'x' and 'y' coordinates of the birb.
+        //TC:Update the 'x' and 'y' coordinates of the birb.
         birdImg.setAttribute("x", `${Viewport.CANVAS_WIDTH * 0.3 - Birb.WIDTH / 2}`);
         birdImg.setAttribute("y", `${s.birb.pos - Birb.HEIGHT / 2}`); 
 
-        // Draw a static pipe as a demonstration
-        const pipeGapY = 200; // vertical center of the gap
-        const pipeGapHeight = 100;
+        if(!pipes){ //TC: If the pipes do not exist, create them.
+            pipes = createSvgElement(svg.namespaceURI, "g", {});
+            svg.appendChild(pipes);
+        }
+        while(pipes.firstChild){ //TC: Because the pipes need to be redrawn, the olds have to be removed.
+            pipes.removeChild(pipes.firstChild);
+        }
 
-        // Top pipe
-        const pipeTop = createSvgElement(svg.namespaceURI, "rect", {
-            x: "150",
-            y: "0",
-            width: `${Constants.PIPE_WIDTH}`,
-            height: `${pipeGapY - pipeGapHeight / 2}`,
-            fill: "green",
+        s.pipes.forEach(p => {
+            //TC: Draw the top pipe.
+            const pipeTop = createSvgElement(svg.namespaceURI, "rect", {
+                x: `${p.x}`,
+                y: "0",
+                width: `${Constants.PIPE_WIDTH}`,
+                height: `${p.gap_y - p.gap_height / 2}`,
+                fill: "green",
+            });
+            pipes.appendChild(pipeTop);
+
+            //TC: Draw the bottom pipe.
+            const pipeBottom = createSvgElement(svg.namespaceURI, "rect", {
+                x: `${p.x}`,
+                y: `${p.gap_y + p.gap_height / 2}`,
+                width: `${Constants.PIPE_WIDTH}`,
+                height: `${Viewport.CANVAS_HEIGHT - (p.gap_y + p.gap_height / 2)}`,
+                fill: "green",
+            });
+            pipes.appendChild(pipeBottom);
         });
-
-        // Bottom pipe
-        const pipeBottom = createSvgElement(svg.namespaceURI, "rect", {
-            x: "150",
-            y: `${pipeGapY + pipeGapHeight / 2}`,
-            width: `${Constants.PIPE_WIDTH}`,
-            height: `${Viewport.CANVAS_HEIGHT - (pipeGapY + pipeGapHeight / 2)}`,
-            fill: "green",
-        });
-
-        svg.appendChild(pipeTop);
-        svg.appendChild(pipeBottom);
     };
 };
 
 export const state$ = (csvContents: string): Observable<State> => {
     /** User input */
 
+    const allPipes = getMap(csvContents); //TC: Read the pipe data in map.csv
+    
     const key$ = fromEvent<KeyboardEvent>(document, "keypress");
     const fromKey = (keyCode: Key) =>
         key$.pipe(filter(({ code }) => code === keyCode));
@@ -223,7 +281,7 @@ export const state$ = (csvContents: string): Observable<State> => {
 
     /** Determines the rate of time steps */
     const tick$ = interval(Constants.TICK_RATE_MS).pipe(
-        map(() => tick) //TC: Turn the 'interval' to the 'tick' function.
+        map(() => (s:State) => tick(s, allPipes)) //TC: Turn the 'interval' to the 'tick' function.
     );
 
     const stateUpdate$ = merge(jump$, tick$); //TC: Merge the 'jump' and 'tick'.
