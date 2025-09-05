@@ -77,6 +77,8 @@ type State = Readonly<{
     pipes: PipeState[]; //TC: The state of pipes.
     time: number; //TC: During the game time, the pipeline will be generated at the corresponding time.
     pipeIndex: number; //TC: The index of the next pipeline to be generated.
+    lives: number; //TC: The health points of the birb.
+    score: number; //TC: Game score.
 }>;
 
 const getMap = (csv: string): PipeCSV[] => { //TC: This function will be used to accept the data from map.csv and convert its format into a usable array.
@@ -97,6 +99,8 @@ const initialState: State = {
     pipes: [], //TC: At the beginning, the pipe list is empty.
     time: 0, //TC: At the beginning of the game time is of course 0.
     pipeIndex: 0, //TC: At the beginning of the game time is of course 0.
+    lives: 3, //TC: The initial health points is 3.
+    score: 0, //TC: At the beginning of the game time is of course 0.
 };
 
 /**
@@ -257,9 +261,17 @@ const render = (): ((s: State) => void) => {
             });
             pipes.appendChild(pipeBottom);
         });
+
+        livesText.textContent = `${s.lives}`;//TC: Display health points in the game.
+        scoreText.textContent = `${s.score}`;//TC: Display game score.
+        //TC: If the Game ends, display "Game Over".
+        if(s.gameEnd){
+            show(gameOver);
+        }else{
+            hide(gameOver);
+        }
     };
 };
-
 export const state$ = (csvContents: string): Observable<State> => {
     /** User input */
 
