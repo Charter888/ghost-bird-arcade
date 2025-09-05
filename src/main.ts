@@ -103,6 +103,46 @@ const initialState: State = {
     score: 0, //TC: At the beginning of the game time is of course 0.
 };
 
+//TC: Generate a random number within the range by setting the maximum and minimum values.
+const randRange = (min: number, max: number): number => Math.random() * (max - min) + min;
+
+const checkHit = (s: State): {type: 'top' | 'bottom', y: number} | null => {
+    const { birb, pipes } = s;
+    const birdY = birb.pos - Birb.HEIGHT / 2;
+    const birdX = Viewport.CANVAS_WIDTH * 0.3 - Birb.WIDTH / 2;
+
+    if (birdY <= 0){
+        return{type:'top', y: 0}; //TC: Hit the top.
+    }
+    if (birdY + Birb.HEIGHT >= Viewport.CANVAS_HEIGHT){
+        return{type:'bottom', y: Viewport.CANVAS_HEIGHT}; //TC: Hit the bottom.
+    }
+
+    const hittingPipe = pipes.find(p => {
+        const pipeLeft = p.x;
+        const pipeRight = p.x + Constants.PIPE_WIDTH;
+        const gapTop = p.gap_y - p.gap_height / 2;
+        const gapBottom = p.gap_y + p.gap_height / 2;
+
+        //TC: The horizontal position of the birb should be between the left and right boundaries of the pipe
+        const hitX = birdX + Birb.WIDTH > pipeLeft && birdX < pipeRight; 
+        //TC: The vertical position of the birb is either higher than the upper half of the pipe or lower than the lower half.
+        const hitY = birdY < gapTop || birdY + Birb.HEIGHT > gapBottom;
+        return hitX && hitY;
+    });
+
+    if(hittingPipe){
+        const hittingBirbY = birb.pos;
+        //TC:If the birb's vertical position is higher than the upper half of the pipe, it has hit the upper half of the pipe, and vice versa.
+        if(hittingBirbY < hittingPipe.gap_y){
+            return {type:'top', y: birb.pos}; 
+        }else{
+            return {type:'bottom', y: birb.pos};
+        }
+    }
+
+    return null;
+}
 /**
  * Updates the state by proceeding with one time step.
  *
