@@ -25,6 +25,7 @@ import {
     switchMap,
     take,
     merge,
+    takeWhile,
 } from "rxjs";
 import { fromFetch } from "rxjs/fetch";
 
@@ -150,12 +151,38 @@ const checkHit = (s: State): {type: 'top' | 'bottom', y: number} | null => {
  * @returns Updated state
  */
 const tick = (s: State, allPipes: PipeCSV[]):State => {
-    const newVel = s.birb.vel + Constants.GRAVITY; //TC:Because of gravity, the downward speed of the birb will keep increasing.
+    if(s.gameEnd){
+        return s; //TC: If the game has ended, the status will no longer be updated.
+    }
+    
+    let newVel = s.birb.vel + Constants.GRAVITY; //TC:Because of gravity, the downward speed of the birb will keep increasing.
     const newPos = s.birb.pos + newVel; //TC:The position of the birb will change due to the velocity.
+    let newLives = s.lives;
+    let newScore = s.score;
 
     const movePipe = s.pipes
           .map(p => ({ ...p, x: p.x - Constants.PIPE_VEL})) //TC: Subtract the speed of the pipe's movement from the horizontal coordinate, move to the left.
           .filter(p => p.x + Constants.PIPE_WIDTH > 0); //TC: Only keep the pipes located on the right side of the left boundary.
+
+    s.pipes.forEach(p => {
+        //TC: In the previous frame, the right boundary of the pipe was still on the right side of the bird,
+        if(p.x + Constants.PIPE_WIDTH + Constants.PIPE_VEL >= Viewport.CANVAS_WIDTH * 0.3 - Birb.WIDTH / 2 &&
+        //TC: but in the current frame, the right boundary of the pipe has moved to the left side of the bird.
+           p.x + Constants.PIPE_WIDTH < Viewport.CANVAS_WIDTH * 0.3 - Birb.WIDTH / 2
+        ){
+            newScore++; //TC: Only then can the bird be considered to have crossed the pipe.
+        }
+    });
+
+    const hitting = checkHit({...s, birb:{pos: newPos, vel: newVel,}});
+    if (hitting){
+        newLives--;
+        if(hitting.type === 'top'){  //TC: Hit the top, rebound downward, and vice versa.
+            newVel = randRange(0.5, 5);
+        }else{
+            newVel = randRange(-5, -0.5);
+        }
+    }
 
     //TC: Pipes can only be generated when the game time and the pipe generation time are the same.
     const nextPipe = allPipes[s.pipeIndex];
@@ -171,6 +198,9 @@ const tick = (s: State, allPipes: PipeCSV[]):State => {
         nextPipeIndex++;
     }
 
+    const crossAllPipes = s.pipeIndex >= allPipes.length;
+    const gameEnded = newLives <= 0 || crossAllPipes;
+
     return{
         ...s, //TC:Copy all attributes.
         //TC:Update the status of the birb, pipes, and time.
@@ -181,6 +211,9 @@ const tick = (s: State, allPipes: PipeCSV[]):State => {
         pipes: newPipes,
         time: s.time + (Constants.TICK_RATE_MS / 1000),  //TC: Update the game time in seconds.(1000ms = 1s)
         pipeIndex: nextPipeIndex, //TC: Update the next pipe index.
+        lives: newLives, //TC: Update the HP.
+        score: newScore,
+        gameEnd: gameEnded,
     };
 };
 
@@ -304,6 +337,7 @@ const render = (): ((s: State) => void) => {
 
         livesText.textContent = `${s.lives}`;//TC: Display health points in the game.
         scoreText.textContent = `${s.score}`;//TC: Display game score.
+
         //TC: If the Game ends, display "Game Over".
         if(s.gameEnd){
             show(gameOver);
@@ -339,7 +373,9 @@ export const state$ = (csvContents: string): Observable<State> => {
     const stateUpdate$ = merge(jump$, tick$); //TC: Merge the 'jump' and 'tick'.
 
     //TC: Use 'scan' to accumulate the status of the birb changed by 'tick$' and 'jump$'.
-    return stateUpdate$.pipe(scan((s: State, updateFn: (s: State) => State) => updateFn(s), initialState));
+    return stateUpdate$.pipe(
+        scan((s: State, updateFn: (s: State) => State) => updateFn(s), initialState),
+              takeWhile(s => !s.gameEnd)); //TC: Flow exists only when the game is not over.
 };
 
 // The following simply runs your main function on window load.  Make sure to leave it in place.
