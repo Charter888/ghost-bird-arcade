@@ -26,6 +26,7 @@ import {
     take,
     merge,
     takeWhile,
+    repeat,
 } from "rxjs";
 import { fromFetch } from "rxjs/fetch";
 
@@ -51,7 +52,7 @@ const Constants = {
 
 // User input
 
-type Key = "Space";
+type Key = "Space" | "KeyR";
 
 // State processing
 
@@ -178,9 +179,9 @@ const tick = (s: State, allPipes: PipeCSV[]):State => {
     if (hitting){
         newLives--;
         if(hitting.type === 'top'){  //TC: Hit the top, rebound downward, and vice versa.
-            newVel = randRange(0.5, 5);
+            newVel = randRange(6, 7);
         }else{
-            newVel = randRange(-5, -0.5);
+            newVel = randRange(-7, -6);
         }
     }
 
@@ -370,12 +371,20 @@ export const state$ = (csvContents: string): Observable<State> => {
         map(() => (s:State) => tick(s, allPipes)) //TC: Turn the 'interval' to the 'tick' function.
     );
 
+    const restartKey$ = fromKey('KeyR'); //TC: When the R key is pressed, an Observable is generated.
+
     const stateUpdate$ = merge(jump$, tick$); //TC: Merge the 'jump' and 'tick'.
 
     //TC: Use 'scan' to accumulate the status of the birb changed by 'tick$' and 'jump$'.
-    return stateUpdate$.pipe(
+    const gameStream = stateUpdate$.pipe(
         scan((s: State, updateFn: (s: State) => State) => updateFn(s), initialState),
-              takeWhile(s => !s.gameEnd)); //TC: Flow exists only when the game is not over.
+        takeWhile(s => !s.gameEnd, true)); //TC: Flow exists only when the game is not over.
+                                           //'true' indicates that the last state is emitted before the end.
+    
+    return gameStream.pipe(
+        //TC: 'delay' indicates that it needs to wait for 'restartKey'$ to happen.
+        repeat({delay:() => restartKey$})   //The 'gameStream' will repeat when 'restartKey$' happened.
+    );
 };
 
 // The following simply runs your main function on window load.  Make sure to leave it in place.
