@@ -48,11 +48,12 @@ const Constants = {
     GRAVITY: 0.1, //TC:The acceleration due to gravity causes the birb to fall at an accelerated pace.
     JUMP_VEL: -2, //TC:Increase the upward speed when jumping
     PIPE_VEL: 2, //TC: The horizontal moving speed of the pipeline.
+    ACCELERATED_PIPE: 2,
 } as const;
 
 // User input
 
-type Key = "Space" | "KeyR";
+type Key = "Space" | "KeyR" | "Digit1" | "Digit2" | "KeyF";
 
 // State processing
 
@@ -88,6 +89,8 @@ type State = Readonly<{
     pipeIndex: number; //TC: The index of the next pipeline to be generated.
     lives: number; //TC: The health points of the birb.
     score: number; //TC: Game score.
+    isPaused: boolean;
+    isAccelerated: boolean;
 }>;
 
 const getMap = (csv: string): PipeCSV[] => { //TC: This function will be used to accept the data from map.csv and convert its format into a usable array.
@@ -115,6 +118,8 @@ const CreateInitialState = (ghostHistories: BirbState[][]): State => ({
     pipeIndex: 0, //TC: At the beginning of the game time is of course 0.
     lives: 3, //TC: The initial health points is 3.
     score: 0, //TC: At the beginning of the game time is of course 0.
+    isPaused: false,
+    isAccelerated: false,
 });
 
 //TC: Generate a random number within the range by setting the maximum and minimum values.
@@ -164,8 +169,8 @@ const checkHit = (s: State): {type: 'top' | 'bottom', y: number} | null => {
  * @returns Updated state
  */
 const tick = (s: State, allPipes: PipeCSV[]):State => {
-    if(s.gameEnd){
-        return s; //TC: If the game has ended, the status will no longer be updated.
+    if(s.gameEnd || s.isPaused){
+        return s; //TC: If the game has ended or paused, the status will no longer be updated.
     }
     
     let newVel = s.birb.vel + Constants.GRAVITY; //TC:Because of gravity, the downward speed of the birb will keep increasing.
@@ -173,13 +178,17 @@ const tick = (s: State, allPipes: PipeCSV[]):State => {
     let newLives = s.lives;
     let newScore = s.score;
 
+    const currentPipeVel = s.isAccelerated 
+    ? Constants.PIPE_VEL * Constants.ACCELERATED_PIPE
+    : Constants.PIPE_VEL;
+
     const movePipe = s.pipes
-          .map(p => ({ ...p, x: p.x - Constants.PIPE_VEL})) //TC: Subtract the speed of the pipe's movement from the horizontal coordinate, move to the left.
+          .map(p => ({ ...p, x: p.x - currentPipeVel})) //TC: Subtract the speed of the pipe's movement from the horizontal coordinate, move to the left.
           .filter(p => p.x + Constants.PIPE_WIDTH > 0); //TC: Only keep the pipes located on the right side of the left boundary.
 
     s.pipes.forEach(p => {
         //TC: In the previous frame, the right boundary of the pipe was still on the right side of the bird,
-        if(p.x + Constants.PIPE_WIDTH + Constants.PIPE_VEL >= Viewport.CANVAS_WIDTH * 0.3 - Birb.WIDTH / 2 &&
+        if(p.x + Constants.PIPE_WIDTH + currentPipeVel >= Viewport.CANVAS_WIDTH * 0.3 - Birb.WIDTH / 2 &&
         //TC: but in the current frame, the right boundary of the pipe has moved to the left side of the bird.
            p.x + Constants.PIPE_WIDTH < Viewport.CANVAS_WIDTH * 0.3 - Birb.WIDTH / 2
         ){
@@ -419,6 +428,27 @@ export const state$ = (csvContents: string): Observable<State> => {
         }))
     )
 
+    const addLife$ = fromKey("Digit1").pipe(
+        map(() => (s: State) => ({
+            ...s,
+            lives: s.lives + 1,
+        }))
+    );
+
+    const pause$ = fromKey("Digit2").pipe(
+        map(() => (s: State) => ({
+            ...s,
+            isPaused: !s.isPaused,
+        }))
+    );
+
+    const accelerate$ = fromKey("KeyF").pipe(
+        map(() => (s: State) => ({
+            ...s,
+            isAccelerated: !s.isAccelerated,
+        }))
+    );
+
     /** Determines the rate of time steps */
     const tick$ = interval(Constants.TICK_RATE_MS).pipe(
         map(() => (s:State) => tick(s, allPipes)) //TC: Turn the 'interval' to the 'tick' function.
@@ -432,7 +462,7 @@ export const state$ = (csvContents: string): Observable<State> => {
         //TC: Create the initial state containing all ghosts using the latest global history.
         const initialState = CreateInitialState(allGamesHistory);
 
-    const gameStream$ = merge(jump$, tick$).pipe(
+    const gameStream$ = merge(jump$, tick$, addLife$, pause$, accelerate$).pipe(
         scan((s: State, updateFn: (s: State) => State) => {return updateFn(s);}, initialState),
         takeWhile(s => !s.gameEnd, true)); //TC: Flow exists only when the game is not over.
                                            //'true' indicates that the last state is emitted before the end.
