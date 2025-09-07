@@ -61,6 +61,12 @@ type BirbState = Readonly<{
     vel:number,  //TC: The velocity of the birb.
 }>;
 
+type GhostState = Readonly<{
+    history: BirbState[]; //TC: Record the status of the birb in each game.
+    gameIndex: number; //TC: Mark which round of the game it is.
+    currentTick: number; //TC: Record which tick the ghost birb plays back to.
+}>
+
 type PipeState = Readonly<{  //TC: Used to represent the state of the pipeline during the game.
     x: number, //TC: Horizontal position of the pipe.
     gap_y: number, //TC: The vertical gap position of the pipe.
@@ -76,6 +82,7 @@ type PipeCSV = Readonly<{ //TC: Used to represent the pipe status obtained from 
 type State = Readonly<{
     gameEnd: boolean;
     birb: BirbState; //TC: The state of the birb is added into the game.
+    ghost: GhostState[]; //TC : The states of the ghost.
     pipes: PipeState[]; //TC: The state of pipes.
     time: number; //TC: During the game time, the pipeline will be generated at the corresponding time.
     pipeIndex: number; //TC: The index of the next pipeline to be generated.
@@ -92,18 +99,23 @@ const getMap = (csv: string): PipeCSV[] => { //TC: This function will be used to
     }));
 };
 
-const initialState: State = {
+const CreateInitialState = (ghostHistories: BirbState[][]): State => ({
     gameEnd: false,
     birb: {
         pos: Viewport.CANVAS_HEIGHT / 2,  //TC:The bird is at the center of the canvas.
         vel: 0, //TC: At the beginning, the velocity is 0.
     },
+    ghost: ghostHistories.map((history, index) => ({
+        history: history,
+        gameIndex: index,
+        currentTick: 0, //TC: Start playing from tick 0.
+    })),
     pipes: [], //TC: At the beginning, the pipe list is empty.
     time: 0, //TC: At the beginning of the game time is of course 0.
     pipeIndex: 0, //TC: At the beginning of the game time is of course 0.
     lives: 3, //TC: The initial health points is 3.
     score: 0, //TC: At the beginning of the game time is of course 0.
-};
+});
 
 //TC: Generate a random number within the range by setting the maximum and minimum values.
 const randRange = (min: number, max: number): number => Math.random() * (max - min) + min;
@@ -199,9 +211,13 @@ const tick = (s: State, allPipes: PipeCSV[]):State => {
         nextPipeIndex++;
     }
 
-    const crossAllPipes = s.pipeIndex >= allPipes.length;
+    const crossAllPipes = s.score >= allPipes.length;
     const gameEnded = newLives <= 0 || crossAllPipes;
 
+    const updatedGhost = s.ghost.map(ghost => ({
+        ...ghost,
+        currentTick: ghost.currentTick + 1 //TC: Advance the playback progress of the ghost by one tick.
+    }));
     return{
         ...s, //TC:Copy all attributes.
         //TC:Update the status of the birb, pipes, and time.
@@ -215,6 +231,7 @@ const tick = (s: State, allPipes: PipeCSV[]):State => {
         lives: newLives, //TC: Update the HP.
         score: newScore,
         gameEnd: gameEnded,
+        ghost: updatedGhost,
     };
 };
 
@@ -291,6 +308,7 @@ const render = (): ((s: State) => void) => {
     
     let birdImg:SVGElement;
     let pipes: SVGElement;
+    let ghostImg:SVGElement[] = [];
 
     return (s: State) => {
         // Add birb to the main grid canvas
@@ -305,6 +323,41 @@ const render = (): ((s: State) => void) => {
         //TC:Update the 'x' and 'y' coordinates of the birb.
         birdImg.setAttribute("x", `${Viewport.CANVAS_WIDTH * 0.3 - Birb.WIDTH / 2}`);
         birdImg.setAttribute("y", `${s.birb.pos - Birb.HEIGHT / 2}`); 
+
+        //TC: Filter out the ghosts and their positions that should be displayed in the current tick from the state.
+        const activeGhosts = s.ghost
+            .filter(ghost => ghost.currentTick < ghost.history.length)
+            .map(ghost => ({
+                pos: ghost.history[ghost.currentTick].pos,
+                gameIndex: ghost.gameIndex,
+            }));
+
+        const numGhosts = activeGhosts.length;
+
+        //TC: If the number of ghosts increases, create a new <img> element, and vice versa.
+        if (ghostImg.length < numGhosts) {
+            for (let i = ghostImg.length; i < numGhosts; i++) {
+                const img = createSvgElement(svg.namespaceURI, "image", {
+                    href: "assets/birb.png",
+                    width: `${Birb.WIDTH}`,
+                    height: `${Birb.HEIGHT}`,
+                    opacity:"0.5",
+                });
+                svg.appendChild(img);
+                ghostImg.push(img);
+            }
+        }else if(ghostImg.length > numGhosts){
+            for (let i = ghostImg.length - 1; i >= numGhosts; i--) {
+                ghostImg[i].remove();
+        }
+        ghostImg.length = numGhosts;
+    }
+    activeGhosts.forEach((ghost, index) => {
+        if (ghostImg[index]) {
+            ghostImg[index].setAttribute("x", `${Viewport.CANVAS_WIDTH * 0.3 - Birb.WIDTH / 2}`);
+            ghostImg[index].setAttribute("y", `${ghost.pos - Birb.HEIGHT / 2}`);
+        }
+    });
 
         if(!pipes){ //TC: If the pipes do not exist, create them.
             pipes = createSvgElement(svg.namespaceURI, "g", {});
@@ -373,15 +426,35 @@ export const state$ = (csvContents: string): Observable<State> => {
 
     const restartKey$ = fromKey('KeyR'); //TC: When the R key is pressed, an Observable is generated.
 
-    const stateUpdate$ = merge(jump$, tick$); //TC: Merge the 'jump' and 'tick'.
+    let allGamesHistory: BirbState[][] = [];
 
-    //TC: Use 'scan' to accumulate the status of the birb changed by 'tick$' and 'jump$'.
-    const gameStream = stateUpdate$.pipe(
-        scan((s: State, updateFn: (s: State) => State) => updateFn(s), initialState),
+    const gameRun$ = new Observable<State>(subscriber => {
+        //TC: Create the initial state containing all ghosts using the latest global history.
+        const initialState = CreateInitialState(allGamesHistory);
+
+    const gameStream$ = merge(jump$, tick$).pipe(
+        scan((s: State, updateFn: (s: State) => State) => {return updateFn(s);}, initialState),
         takeWhile(s => !s.gameEnd, true)); //TC: Flow exists only when the game is not over.
                                            //'true' indicates that the last state is emitted before the end.
+
+    //TC: Create a temporary array for "recording" the current round of the game.
+    const history$: BirbState[] = [];
+    gameStream$.subscribe({
+        next: state => {
+            subscriber.next(state);
+            history$.push({
+                pos: state.birb.pos,
+                vel: state.birb.vel
+            });
+        },
+        complete: () => {
+            subscriber.complete();
+            allGamesHistory.push(history$);
+        }
+    });
+});
     
-    return gameStream.pipe(
+    return gameRun$.pipe(
         //TC: 'delay' indicates that it needs to wait for 'restartKey'$ to happen.
         repeat({delay:() => restartKey$})   //The 'gameStream' will repeat when 'restartKey$' happened.
     );
